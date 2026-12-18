@@ -6,7 +6,7 @@ page layout, without wkhtmltopdf's problems (no CSS from after 2012, headers
 of fixed height, rows cut across pages, workers hung on a print).
 
 Odoo talks to it through the `report_chrome_pdf` addon
-(<https://github.com/hieu-hm/hieu-hm-odoo>, branch 19.0):
+(<https://apps.odoo.com/apps/modules/19.0/report_chrome_pdf>):
 with a service URL configured, the addon sends each print job here instead of
 running Chrome inside the Odoo server. The service never calls Odoo back.
 
