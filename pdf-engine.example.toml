@@ -1,0 +1,46 @@
+# pdf-engine configuration. Every key is optional; shown with its default.
+# Environment variables win over the file: PDF_ENGINE_LISTEN, PDF_ENGINE_CHROME,
+# PDF_ENGINE_TOKEN (a token named "default"), RUST_LOG (log level, e.g. "info").
+
+# Address to listen on. Keep it on loopback or a private network: the API has
+# bearer tokens but no TLS; put a reverse proxy in front to serve other hosts.
+listen = "127.0.0.1:8090"
+
+# Chrome, Chromium or chrome-headless-shell (Chrome for Testing). Unset: the
+# usual names are looked up on PATH.
+# chrome = "/opt/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell"
+
+# Chrome's sandbox. Unset: on where it can start (off as root, and off under
+# Ubuntu 24.04's AppArmor rule on unprivileged user namespaces).
+# sandbox = true
+
+# Extra Chrome switches.
+chrome_args = []
+
+# Chrome processes kept running. A process that dies is started again.
+browsers = 2
+
+# Documents loaded or printed at the same time, all jobs together (default:
+# half the CPUs, between 2 and 16). Each is a renderer process: ~50-150 MB.
+# tabs = 8
+
+# Header/footer sheets printed per document: a long job's overlay is split.
+overlay_sheets_per_tab = 100
+
+# Uploaded resources (stylesheets, fonts, images), by SHA-256; the oldest
+# go when the size is reached.
+cache_dir = "/var/cache/pdf-engine"
+cache_max_mb = 2048
+
+# A job longer than this is abandoned (504); a Chrome call unanswered this
+# long fails the job.
+job_timeout_secs = 900
+call_timeout_secs = 300
+
+# Largest request: a render request carries the HTML of every record.
+max_request_mb = 512
+
+# Clients: name = bearer token. None configured: every client is accepted.
+[tokens]
+# odoo-prod = "long random string"
+# odoo-test = "another one"

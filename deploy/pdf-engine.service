@@ -1,0 +1,32 @@
+# systemd unit for pdf-engine. Install, as root:
+#   useradd --system --home-dir /var/lib/pdf-engine --shell /usr/sbin/nologin pdf-engine
+#   install -m 755 target/release/pdf-engine /usr/local/bin/pdf-engine
+#   install -m 640 -o root -g pdf-engine pdf-engine.example.toml /etc/pdf-engine.toml   (edit: chrome, tokens)
+#   cp deploy/pdf-engine.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now pdf-engine
+# systemd creates /var/cache/pdf-engine (cache_dir) and /var/lib/pdf-engine (Chrome's HOME).
+[Unit]
+Description=pdf-engine: Odoo reports printed with headless Chrome
+After=network.target
+
+[Service]
+User=pdf-engine
+Group=pdf-engine
+ExecStart=/usr/local/bin/pdf-engine /etc/pdf-engine.toml
+Environment=RUST_LOG=info
+# Chrome keeps its font cache and certificate store under HOME: not the asset cache
+Environment=HOME=/var/lib/pdf-engine
+StateDirectory=pdf-engine
+CacheDirectory=pdf-engine
+Restart=on-failure
+RestartSec=2
+# Chrome's renderers are children of the service: stop them with it
+KillMode=control-group
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
