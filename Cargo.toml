@@ -1,6 +1,6 @@
 [package]
 name = "pdf-engine"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Print service for Odoo reports: HTML to PDF with headless Chrome, a drop-in for wkhtmltopdf"
 license = "LGPL-3.0-only"

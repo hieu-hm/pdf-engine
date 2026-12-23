@@ -13,8 +13,9 @@
 //!   a valid subset too. A subset joins a merged font only when everything it
 //!   shares with it is the same (outline, metrics, width, text). Skia fills
 //!   `/W` runs with any value for glyphs a document does not use; a glyph it
-//!   uses (in its ToUnicode, or drawn) always has the font's own advance: only
-//!   those widths are compared, the others get the advance.
+//!   uses (in its ToUnicode, or drawn) always has the font's own advance,
+//!   written in `/W` or, when it equals `/DW`, left out: only those widths are
+//!   compared, the others get the advance.
 //! * Identical objects (images and masks, Type3 glyph procedures, font files,
 //!   ToUnicode maps, font dictionaries...) are compared by content, their
 //!   references included, until nothing changes; one copy stays. Page tree,
@@ -363,6 +364,21 @@ pub fn parse_widths(w: &[Object]) -> Res<BTreeMap<u32, f64>> {
     Ok(out)
 }
 
+/// The widths a subset vouches for: those of the glyphs it uses. A character
+/// it prints (in its ToUnicode) that `/W` leaves out has the default width:
+/// another subset, not using it, may have filled its own `/W` with 0 there.
+fn used_widths(
+    widths: &BTreeMap<u32, f64>,
+    text: &BTreeMap<u32, Text>,
+    glyphs: &BTreeMap<usize, Vec<u8>>,
+    default: f64,
+) -> BTreeMap<u32, f64> {
+    let mut out: BTreeMap<u32, f64> =
+        widths.iter().filter(|(c, _)| glyphs.contains_key(&(**c as usize))).map(|(c, w)| (*c, *w)).collect();
+    out.extend(text.keys().map(|c| (*c, widths.get(c).copied().unwrap_or(default))));
+    out
+}
+
 fn pdf_number(v: f64) -> Object {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         Object::Integer(v as i64)
@@ -477,14 +493,13 @@ fn font_members(doc: &Document, files: &mut HashMap<ObjectId, Option<Subset>>) -
         };
         let name = SUBSET_TAG.replace(&base_font, &b""[..]).into_owned();
         let dw = get(doc, cid_font, b"DW").and_then(|o| number(o).ok()).unwrap_or(1000.0);
-        let used: HashSet<u32> = text.keys().copied().chain(subset.glyphs.keys().map(|g| *g as u32)).collect();
         members.push(Member {
             font_id,
             cid_font: cid_font.clone(),
             descriptor: descriptor.clone(),
             file_id,
             all_widths: widths.keys().copied().collect(),
-            widths: widths.into_iter().filter(|(c, _)| used.contains(c)).collect(),
+            widths: used_widths(&widths, &text, &subset.glyphs, dw),
             text,
             key: (name, subset.units, dw.to_bits()),
         });
@@ -541,9 +556,15 @@ impl Merged {
         for &cid in &self.width_cids {
             if let Some(w) = self.widths.get(&cid) {
                 out.insert(cid, *w);
-            } else if let Some(s) = subsets.iter().find(|s| (cid as usize) < s.count) {
-                let advance = 1000.0 * s.metrics[cid as usize].0 as f64 / units as f64;
-                out.insert(cid, (advance * 1e5).round() / 1e5);
+                continue;
+            }
+            // from a subset that has the glyph: HarfBuzz zeroes the metrics of
+            // the glyphs a subset drops
+            let g = cid as usize;
+            let metrics = self.metrics.get(&g).or_else(|| subsets.iter().find_map(|s| s.metrics.get(g)));
+            if let Some(&(advance, _)) = metrics {
+                let width = 1000.0 * advance as f64 / units as f64;
+                out.insert(cid, (width * 1e5).round() / 1e5);
             }
         }
         out
@@ -881,5 +902,48 @@ endbfchar\n1 beginbfrange\n<0020> <0022> <0041>\nendbfrange\n\
         let parsed = parse_widths(&w).unwrap();
         assert_eq!(parsed, BTreeMap::from([(1, 500.0), (2, 600.5), (10, 300.0), (11, 300.0), (12, 300.0)]));
         assert_eq!(parse_widths(&write_widths(&parsed)).unwrap(), parsed);
+    }
+
+    /// A glyph as wide as /DW is left out of the /W of the subset printing it,
+    /// and filled with 0 in the /W of a subset that does not.
+    #[test]
+    fn default_width_kept() {
+        type Case<'a> = (&'a [(usize, &'a [u8])], &'a [(u32, f64)], &'a [(u32, &'a str)], &'a [(u16, i16)]);
+        fn member(number: u32, (glyphs, widths, text, metrics): Case) -> (Member, Subset) {
+            let subset = Subset::parse(&truetype(glyphs, 4, metrics)).unwrap();
+            let widths: BTreeMap<u32, f64> = widths.iter().copied().collect();
+            let text: BTreeMap<u32, Text> = text.iter().map(|(c, t)| (*c, t.encode_utf16().collect())).collect();
+            let member = Member {
+                font_id: (number, 0),
+                cid_font: Dictionary::new(),
+                descriptor: Dictionary::new(),
+                file_id: (100 + number, 0),
+                widths: used_widths(&widths, &text, &subset.glyphs, 700.0),
+                all_widths: widths.keys().copied().collect(),
+                text,
+                key: (b"Test".to_vec(), 1000, 700f64.to_bits()),
+            };
+            (member, subset)
+        }
+
+        let zeroed = [(500, 0), (600, 10), (0, 0), (800, 30)];
+        let without = member(
+            1,
+            (&[(1, b"AAAA"), (3, b"CCCC")], &[(1, 600.0), (2, 0.0), (3, 800.0)], &[(1, "a"), (3, "c")], &zeroed),
+        );
+        let with_glyph: &[(usize, &[u8])] = &[(1, b"AAAA"), (2, b"BBBBBB")];
+        let printing = member(2, (with_glyph, &[(1, 600.0)], &[(1, "a"), (2, "d")], &METRICS));
+        let outline_only = member(3, (with_glyph, &[(1, 600.0)], &[(1, "a")], &METRICS));
+        // a space: printed, but no outline to take the advance from
+        let space = member(4, (&[(1, b"AAAA")], &[(1, 600.0)], &[(1, "a"), (2, " ")], &METRICS));
+        for members in [[&without, &printing], [&printing, &without], [&without, &outline_only], [&without, &space]] {
+            let mut merged = Merged::new();
+            for (index, (member, subset)) in members.into_iter().enumerate() {
+                assert!(merged.accepts(member, subset));
+                merged.add(index, member, subset);
+            }
+            let subsets = members.map(|(_, subset)| subset);
+            assert_eq!(merged.final_widths(&subsets, 1000), BTreeMap::from([(1, 600.0), (2, 700.0), (3, 800.0)]));
+        }
     }
 }
